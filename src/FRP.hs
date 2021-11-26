@@ -29,6 +29,27 @@ import           Quartet
 
 type FRP = Static (WriterT [String] Identity)
 
+data Cell a = Cell
+  { cref :: Ref a
+  , ctopic :: Topic a
+  }
+
+instance ExpandS2P Cell where
+  expand c = (Cell
+    { cref = fst . expand $ cref c
+    , ctopic = fst .expand $ ctopic c
+    }
+    , Cell
+    { cref = snd . expand $ cref c
+    , ctopic = snd .expand $ ctopic c
+    })
+
+instance Invariant Cell where
+  invmap f g c = Cell
+    { cref = invmap f g $ cref c
+    , ctopic = invmap f g $ ctopic c
+    }
+
 -- | Ref instantiates CollapseP2P, ExpandS2P
 -- i.e. nothing :: Ref ()
 -- i.e. |&| :: Ref a -> Ref b -> Ref (a, b)
