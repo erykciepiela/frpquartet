@@ -5,17 +5,17 @@
 module FRP
   -- Defining
   ( FRP
-  , Ref
-  , Topic
+  , Entity
+  , Stream
   , ReadEntity
   , WriteEntity
   , WriteStream
-  , SubscribeStream
+  , ReadStream
   , ref
   , topic
   , writeRef'
   , readRef'
-  , subscribeTopic'
+  , readTopic'
   , writeTopic'
   -- Running
   , RunFRP
@@ -51,78 +51,102 @@ data FRPState = FRPState
   , refs :: Map String Dynamic
   }
 
--- | Ref instantiates CollapseP2P, ExpandS2P
--- i.e. nothing :: Ref ()
--- i.e. |&| :: Ref a -> Ref b -> Ref (a, b)
--- i.e. expand :: Ref (Either a b) -> (Ref a, Ref b)
--- Ref does not instantiate Functor nor Contravariant it's Invariant.
-data Ref a = Ref
+-- | Entity instantiates CollapseP2P, ExpandS2P
+-- i.e. nothing :: Entity ()
+-- i.e. |&| :: Entity a -> Entity b -> Entity (a, b)
+-- i.e. expand :: Entity (Either a b) -> (Entity a, Entity b)
+-- Entity does not instantiate Functor nor Contravariant it's Invariant.
+data Entity a = Entity
   { writeRef :: WriteEntity a
   , readRef  :: ReadEntity a
   }
 
-instance ExpandS2P Ref where
-  expand r = (Ref
+instance ExpandS2P Entity where
+  expand r = (Entity
     { writeRef = fst . expand $ writeRef r
     , readRef = fst . expand $ readRef r
-    }, Ref
+    }, Entity
     { writeRef = snd . expand $ writeRef r
     , readRef = snd . expand $ readRef r
     })
 
-instance MonoidalCategory Ref (,) () where
-  none = Ref
+instance MonoidalCategory Entity (,) () where
+  none = Entity
     { writeRef = none
     , readRef = none
     }
-  ea |.| eb = Ref
+  ea |.| eb = Entity
     { writeRef = writeRef ea |.| writeRef eb
     , readRef = readRef ea |.| readRef eb
     }
 
-instance Actegory Ref (,) () Topic where
-  (|>|) = undefined
+instance Actegory Entity (,) () Stream where
+  ref |>| topic = Stream
+    { writeTopic = WriteStream $ \(a, b) -> do
+      runWriteEntity (writeRef ref) (Just a)
+      runWriteStream (writeTopic topic) b
+    , readTopic = ReadStream $ \ab2io -> do
+        runReadStream (readTopic topic) (\b -> do
+          ma <- runReadEntity (readRef ref)
+          case ma of
+            Nothing -> pure ()
+            Just a -> ab2io (a, b)
+          )
+    }
 
 
-instance Invariant Ref where
-  invmap f g ref = Ref
+instance Invariant Entity where
+  invmap f g ref = Entity
     { writeRef = invmap f g $ writeRef ref
     , readRef = invmap f g $ readRef ref
     }
 
--- | Topic instatiates CollapseP2S, ExpandS2P
--- i.e. never :: Topic Void
--- i.e. ||| :: Topic a -> Topic b -> Topic (Either a b)
--- i.e. expand :: Topic (Either a b) -> (Topic a, Topic b)
--- Topic does not instantiate Functor nor Contravariant, it's Invariant
-data Topic a = Topic
+-- | Stream instatiates CollapseP2S, ExpandS2P
+-- i.e. never :: Stream Void
+-- i.e. ||| :: Stream a -> Stream b -> Stream (Either a b)
+-- i.e. expand :: Stream (Either a b) -> (Stream a, Stream b)
+-- Stream does not instantiate Functor nor Contravariant, it's Invariant
+data Stream a = Stream
   { writeTopic     :: WriteStream a
-  , subscribeTopic :: SubscribeStream a
+  , readTopic :: ReadStream a
   }
 
-instance ExpandS2P Topic where
-  expand t = (Topic
+instance ExpandS2P Stream where
+  expand t = (Stream
     { writeTopic = fst . expand $ writeTopic t
-    , subscribeTopic = fst . expand $ subscribeTopic t
-    }, Topic
+    , readTopic = fst . expand $ readTopic t
+    }, Stream
     { writeTopic = snd . expand $ writeTopic t
-    , subscribeTopic = snd . expand $ subscribeTopic t
+    , readTopic = snd . expand $ readTopic t
     })
 
-instance MonoidalCategory Topic Either Void where
-  none = Topic
+instance MonoidalCategory Stream Either Void where
+  none = Stream
     { writeTopic = none
-    , subscribeTopic = none
+    , readTopic = none
     }
-  ea |.| eb = Topic
+  ea |.| eb = Stream
     { writeTopic = writeTopic ea |.| writeTopic eb
-    , subscribeTopic = subscribeTopic ea |.| subscribeTopic eb
+    , readTopic = readTopic ea |.| readTopic eb
     }
 
-instance Invariant Topic where
-  invmap f g topic = Topic
+instance Actegory Stream Either Void Entity where
+  topic |>| ref = Entity
+    { writeRef = WriteEntity $ \maorb -> do
+        case maorb of
+          Nothing -> return ()
+          Just (Left a) -> do
+            runWriteStream (writeTopic topic) a
+          Just (Right b) -> do
+            runWriteEntity (writeRef ref) (Just b)
+    , readRef = ReadEntity $ do
+      undefined
+    }
+
+instance Invariant Stream where
+  invmap f g topic = Stream
     { writeTopic = invmap f g $ writeTopic topic
-    , subscribeTopic = invmap f g $ subscribeTopic topic
+    , readTopic = invmap f g $ readTopic topic
     }
 
 -- | WriteEntity instantiates CollapseP2P, ExpandS2P and Contravariant
@@ -153,6 +177,10 @@ instance MonoidalCategory WriteStream Either Void where
   none = WriteStream $ \_ -> return ()
   isa |.| isb = WriteStream $ either (runWriteStream isa) (runWriteStream isb)
 
+
+instance Actegory WriteStream Either Void WriteEntity where
+  (|>|) = undefined
+
 instance ExpandS2P WriteStream where
   expand w = (WriteStream $ runWriteStream w . Left, WriteStream $ runWriteStream w . Right)
 
@@ -169,7 +197,7 @@ instance MonoidalCategory ReadEntity (,) () where
   none = ReadEntity $ return (Just ())
   rea |.| reb = ReadEntity $ (\ma mb -> (,) <$> ma <*> mb) <$> runReadEntity rea <*> runReadEntity reb
 
-instance Actegory ReadEntity (,) () SubscribeStream where
+instance Actegory ReadEntity (,) () ReadStream where
   (|>|) = undefined
 
 instance ExpandS2P ReadEntity where
@@ -185,47 +213,49 @@ instance Applicative ReadEntity where
   pure = constant
   ref <*> rea = (\(f, a) -> f a) <$> (ref |.| rea)
 
--- | SubscribeStream instantiates CollapseP2S, ExpandS2P and Functor
-newtype SubscribeStream a = SubscribeStream { runSubscibeStream :: (a -> IO ()) -> IO () }
+-- | ReadStream instantiates CollapseP2S, ExpandS2P and Functor
+newtype ReadStream a = ReadStream { runReadStream :: (a -> IO ()) -> IO () }
 
-instance MonoidalCategory SubscribeStream Either Void where
-  none = SubscribeStream $ \_ -> return ()
-  osa |.| osb = SubscribeStream $ \aorb2io -> do
-    runSubscibeStream osa $ aorb2io . Left
-    runSubscibeStream osb $ aorb2io . Right
+instance MonoidalCategory ReadStream Either Void where
+  none = ReadStream $ \_ -> return ()
+  osa |.| osb = ReadStream $ \aorb2io -> do
+    runReadStream osa $ aorb2io . Left
+    runReadStream osb $ aorb2io . Right
 
+instance Actegory ReadStream Either Void ReadEntity where
+  readStream |>| readEntity = undefined
 
-instance ExpandS2P SubscribeStream where
-  expand ss = (SubscribeStream $ \a2io -> runSubscibeStream ss $ \aorb -> either a2io (const (return ())) aorb, SubscribeStream $ \b2io -> runSubscibeStream ss $ \aorb -> either (const (return ())) b2io aorb)
+instance ExpandS2P ReadStream where
+  expand ss = (ReadStream $ \a2io -> runReadStream ss $ \aorb -> either a2io (const (return ())) aorb, ReadStream $ \b2io -> runReadStream ss $ \aorb -> either (const (return ())) b2io aorb)
 
-instance Functor SubscribeStream where
-  fmap f os = SubscribeStream $ \b2io -> runSubscibeStream os (b2io . f)
+instance Functor ReadStream where
+  fmap f os = ReadStream $ \b2io -> runReadStream os (b2io . f)
 
-instance Invariant SubscribeStream where
+instance Invariant ReadStream where
   invmap f _ subscribeStream = fmap f subscribeStream
 
 -- Defining
 
-ref :: Typeable a => String -> FRP Ref a
+ref :: Typeable a => String -> FRP Entity a
 ref name = Static $ StateT $ \state -> case Data.Map.lookup name (refs state) of
   Nothing -> do
     ioref <- newIORef Nothing
-    let ref = Ref
+    let ref = Entity
           { writeRef = WriteEntity $ writeIORef ioref
           , readRef = ReadEntity $ readIORef ioref
           }
     return (ref, state { refs = insert name (toDyn ref) (refs state) })
   Just d -> return (fromDyn d undefined, state)
 
-topic :: Typeable a => String -> FRP Topic a
+topic :: Typeable a => String -> FRP Stream a
 topic name = Static $ StateT $ \state -> case Data.Map.lookup name (topics state) of
   Nothing -> do
     mvarsRef <- newIORef []
-    let topic = Topic
+    let topic = Stream
           { writeTopic = WriteStream $ \a -> do
               mvars <- readIORef mvarsRef
               for_ mvars $ \mvar -> putMVar mvar a
-          , subscribeTopic = SubscribeStream $ \action -> do
+          , readTopic = ReadStream $ \action -> do
               mvar <- newEmptyMVar
               modifyIORef mvarsRef (mvar:)
               void $ forkIO $ forever $ takeMVar mvar >>= action
@@ -233,24 +263,24 @@ topic name = Static $ StateT $ \state -> case Data.Map.lookup name (topics state
     return (topic, state { topics = insert name (toDyn topic) (topics state)})
   Just d -> return (fromDyn d undefined, state)
 
-writeRef' :: FRP Ref a -> FRP WriteEntity a
+writeRef' :: FRP Entity a -> FRP WriteEntity a
 writeRef' r = Static $ writeRef <$> runStatic r
 
-readRef' :: FRP Ref a -> FRP ReadEntity a
+readRef' :: FRP Entity a -> FRP ReadEntity a
 readRef' r = Static $ readRef <$> runStatic r
 
-subscribeTopic' :: FRP Topic a -> FRP SubscribeStream a
-subscribeTopic' t = Static $ subscribeTopic <$> runStatic t
+readTopic' :: FRP Stream a -> FRP ReadStream a
+readTopic' t = Static $ readTopic <$> runStatic t
 
-writeTopic' :: FRP Topic a -> FRP WriteStream a
+writeTopic' :: FRP Stream a -> FRP WriteStream a
 writeTopic' t = Static $ writeTopic <$> runStatic t
 
-connect :: SubscribeStream a -> WriteEntity a -> IO ()
-connect subscribeStream writeEntity = runSubscibeStream subscribeStream (runWriteEntity writeEntity . Just)
+connect :: ReadStream a -> WriteEntity a -> IO ()
+connect subscribeStream writeEntity = runReadStream subscribeStream (runWriteEntity writeEntity . Just)
 
 -- last but not least, things for free (these functions are not exported, it's just for documentation)
 
-_nothingRef :: FRP Ref ()
+_nothingRef :: FRP Entity ()
 _nothingRef = none
 
 _nothingReadEntity :: FRP ReadEntity ()
@@ -265,13 +295,13 @@ _constantReadEntity = constant
 _nullWriteEntity :: FRP WriteEntity a
 _nullWriteEntity = null ()
 
-_neverTopic :: FRP Topic Void
+_neverTopic :: FRP Stream Void
 _neverTopic = none
 
 _neverWriteStream :: FRP WriteStream Void
 _neverWriteStream = none
 
-_emptySubscribeStream :: FRP SubscribeStream a
+_emptySubscribeStream :: FRP ReadStream a
 _emptySubscribeStream = empty
 
 -- Running
@@ -296,10 +326,10 @@ readEntity readEntity = do
   re <- runStatic readEntity
   liftIO $ runReadEntity re
 
-subscribeStream :: FRP SubscribeStream a -> (a -> IO ()) -> RunFRP ()
+subscribeStream :: FRP ReadStream a -> (a -> IO ()) -> RunFRP ()
 subscribeStream subscribeStream action = do
   ss <- runStatic subscribeStream
-  liftIO $ runSubscibeStream ss action
+  liftIO $ runReadStream ss action
 
 writeStream :: FRP WriteStream a -> a -> RunFRP ()
 writeStream writeStream a = do
@@ -308,11 +338,11 @@ writeStream writeStream a = do
 
 --
 
-enrichSubscribeStream :: ReadEntity a -> SubscribeStream b -> SubscribeStream (a, b)
+enrichSubscribeStream :: ReadEntity a -> ReadStream b -> ReadStream (a, b)
 enrichSubscribeStream = (|>|)
 
 enrichWriteStream :: WriteEntity a -> WriteStream b -> WriteStream (a, b)
 enrichWriteStream = (|>|)
 
-enrichTopicStream :: Ref a -> Topic b -> Topic (a, b)
+enrichTopicStream :: Entity a -> Stream b -> Stream (a, b)
 enrichTopicStream = (|>|)

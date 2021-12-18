@@ -17,25 +17,25 @@ type Temperature = Float
 type Pressure = Int
 type Wind = Float
 
-firstName :: FRP Ref FirstName
+firstName :: FRP Entity FirstName
 firstName = ref "first name"
 
-lastName :: FRP Ref LastName
+lastName :: FRP Entity LastName
 lastName = ref "last name"
 
-location :: FRP Ref (Either Address Coords)
+location :: FRP Entity (Either Address Coords)
 location = ref "location"
 
-pressure :: FRP Topic Pressure
+pressure :: FRP Stream Pressure
 pressure = topic "pressure"
 
-temperature :: FRP Topic Temperature
+temperature :: FRP Stream Temperature
 temperature = topic "temperature"
 
-wind :: FRP Topic Wind
+wind :: FRP Stream Wind
 wind = topic "wind"
 
-person :: FRP Ref (FirstName, (LastName, Either Address Coords))
+person :: FRP Entity (FirstName, (LastName, Either Address Coords))
 person = firstName |.| lastName |.| location
 
 writePerson :: FRP WriteEntity (FirstName, (LastName, Either Address Coords))
@@ -65,22 +65,22 @@ readCoords = snd $ expand $ readRef' location
 readFive :: FRP ReadEntity Int
 readFive = constant 5
 
-subscribeWheatherInfo :: FRP SubscribeStream (Either Pressure (Either Temperature Wind))
-subscribeWheatherInfo = subscribeTopic' $ pressure |.| temperature |.| wind
+subscribeWheatherInfo :: FRP ReadStream (Either Pressure (Either Temperature Wind))
+subscribeWheatherInfo = readTopic' $ pressure |.| temperature |.| wind
 
-subscribePressure :: FRP SubscribeStream Pressure
-subscribePressure = subscribeTopic' pressure
+subscribePressure :: FRP ReadStream Pressure
+subscribePressure = readTopic' pressure
 
-subscribeTemperature :: FRP SubscribeStream Temperature
-subscribeTemperature = subscribeTopic' temperature
+subscribeTemperature :: FRP ReadStream Temperature
+subscribeTemperature = readTopic' temperature
 
-subscribeAdjustedPressure :: FRP SubscribeStream Pressure
+subscribeAdjustedPressure :: FRP ReadStream Pressure
 subscribeAdjustedPressure = (+ 10) <$> subscribePressure
 
-subscribePressureAndTemperature :: FRP SubscribeStream (Either Pressure Temperature)
+subscribePressureAndTemperature :: FRP ReadStream (Either Pressure Temperature)
 subscribePressureAndTemperature = subscribePressure |.| subscribeTemperature
 
-subscribeEmpty :: FRP SubscribeStream Int
+subscribeEmpty :: FRP ReadStream Int
 subscribeEmpty = empty @Int
 
 writeWhetherInfo :: FRP WriteStream (Either Pressure (Either Temperature Wind))
@@ -98,10 +98,10 @@ writeTemeprature = writeTopic' temperature
 writeWind :: FRP WriteStream Wind
 writeWind = writeTopic' wind
 
-temperatureWithPerson :: FRP Topic ((FirstName, (LastName, Either Address Coords)), Temperature)
+temperatureWithPerson :: FRP Stream ((FirstName, (LastName, Either Address Coords)), Temperature)
 temperatureWithPerson = person |>| temperature
 
-temperatureWithAddress :: FRP SubscribeStream (Address, Temperature)
+temperatureWithAddress :: FRP ReadStream (Address, Temperature)
 temperatureWithAddress = readAddress |>| subscribeTemperature
 
 writePersonAndTemperature :: FRP WriteStream ((FirstName, (LastName, Either Address Coords)), Temperature)
@@ -109,6 +109,9 @@ writePersonAndTemperature = writePerson |>| writeTemeprature
 
 foo :: FRP WriteStream ((FirstName, (LastName, Either Address Coords)), Void)
 foo = writePerson |>| none
+
+bar :: FRP Entity (Either (Either Wind Temperature) ())
+bar = (wind |.| temperature) |>| (none :: FRP Entity ())
 
 main :: IO ()
 main = runFRP $ do
