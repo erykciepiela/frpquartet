@@ -18,61 +18,61 @@ type Pressure = Int
 type Wind = Float
 
 firstName :: FRP Entity FirstName
-firstName = ref "first name"
+firstName = entity "first name"
 
 lastName :: FRP Entity LastName
-lastName = ref "last name"
+lastName = entity "last name"
 
 location :: FRP Entity (Either Address Coords)
-location = ref "location"
+location = entity "location"
 
 pressure :: FRP Stream Pressure
-pressure = topic "pressure"
+pressure = stream "pressure"
 
 temperature :: FRP Stream Temperature
-temperature = topic "temperature"
+temperature = stream "temperature"
 
 wind :: FRP Stream Wind
-wind = topic "wind"
+wind = stream "wind"
 
 person :: FRP Entity (FirstName, (LastName, Either Address Coords))
 person = firstName |.| lastName |.| location
 
 writePerson :: FRP WriteEntity (FirstName, (LastName, Either Address Coords))
-writePerson = writeRef' person
+writePerson = entityWrite' person
 
 writeReversedFirstName :: FRP WriteEntity a
 writeReversedFirstName = undefined >$< writePerson -- TODO
 
 readPerson :: FRP ReadEntity (FirstName, (LastName, Either Address Coords))
-readPerson = readRef' $ firstName |.| lastName |.| location
+readPerson = entityRead' $ firstName |.| lastName |.| location
 
 readFirstName :: FRP ReadEntity FirstName
-readFirstName = readRef' firstName
+readFirstName = entityRead' firstName
 
 readLastName :: FRP ReadEntity LastName
-readLastName = readRef' lastName
+readLastName = entityRead' lastName
 
 readFirstAndLastName :: FRP ReadEntity (FirstName, LastName)
 readFirstAndLastName = (,) <$> readFirstName <*> readLastName
 
 readAddress :: FRP ReadEntity Address
-readAddress = fst $ expand $ readRef' location
+readAddress = fst $ expand $ entityRead' location
 
 readCoords :: FRP ReadEntity Coords
-readCoords = snd $ expand $ readRef' location
+readCoords = snd $ expand $ entityRead' location
 
 readFive :: FRP ReadEntity Int
 readFive = constant 5
 
 subscribeWheatherInfo :: FRP ReadStream (Either Pressure (Either Temperature Wind))
-subscribeWheatherInfo = readTopic' $ pressure |.| temperature |.| wind
+subscribeWheatherInfo = streamRead' $ pressure |.| temperature |.| wind
 
 subscribePressure :: FRP ReadStream Pressure
-subscribePressure = readTopic' pressure
+subscribePressure = streamRead' pressure
 
 subscribeTemperature :: FRP ReadStream Temperature
-subscribeTemperature = readTopic' temperature
+subscribeTemperature = streamRead' temperature
 
 subscribeAdjustedPressure :: FRP ReadStream Pressure
 subscribeAdjustedPressure = (+ 10) <$> subscribePressure
@@ -84,19 +84,19 @@ subscribeEmpty :: FRP ReadStream Int
 subscribeEmpty = empty @Int
 
 writeWhetherInfo :: FRP WriteStream (Either Pressure (Either Temperature Wind))
-writeWhetherInfo = writeTopic' $ pressure |.| temperature |.| wind
+writeWhetherInfo = streamWrite' $ pressure |.| temperature |.| wind
 
 writePressure :: FRP WriteStream Pressure
-writePressure = writeTopic' pressure
+writePressure = streamWrite' pressure
 
 writeAdjustedPressure :: FRP WriteStream Pressure
 writeAdjustedPressure = (+ 10) >$< writePressure
 
 writeTemeprature :: FRP WriteStream Temperature
-writeTemeprature = writeTopic' temperature
+writeTemeprature = streamWrite' temperature
 
 writeWind :: FRP WriteStream Wind
-writeWind = writeTopic' wind
+writeWind = streamWrite' wind
 
 temperatureWithPerson :: FRP Stream ((FirstName, (LastName, Either Address Coords)), Temperature)
 temperatureWithPerson = person |>| temperature
@@ -107,11 +107,8 @@ temperatureWithAddress = readAddress |>| subscribeTemperature
 writePersonAndTemperature :: FRP WriteStream ((FirstName, (LastName, Either Address Coords)), Temperature)
 writePersonAndTemperature = writePerson |>| writeTemeprature
 
-foo :: FRP WriteStream ((FirstName, (LastName, Either Address Coords)), Void)
-foo = writePerson |>| none
 
-bar :: FRP Entity (Either (Either Wind Temperature) ())
-bar = (wind |.| temperature) |>| (none :: FRP Entity ())
+writePer
 
 main :: IO ()
 main = runFRP $ do
